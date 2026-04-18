@@ -605,9 +605,9 @@ export default function App() {
               <div className="inline-block border-y border-white/20 px-3 py-1 font-serif text-lg font-black tracking-widest sm:px-4 sm:py-2 sm:text-2xl">
                 {players[currentDealerIndex].name}
               </div>
-              <div className="mt-2 sm:mt-4">
-                <div className="inline-block rounded-full bg-natural-pink px-2 py-1 text-[10px] font-bold text-natural-text shadow-sm sm:px-4 sm:py-1.5 sm:text-xs">
-                  加 {calculateDealerExtra(consecutiveWins)} 台
+              <div className="mt-2">
+                <div className="inline-block rounded-full bg-white/15 px-3 py-1 text-[10px] font-black tracking-wide text-white shadow-sm sm:px-4 sm:text-xs">
+                  連 {consecutiveWins}
                 </div>
               </div>
               <div className="pointer-events-none absolute left-2 top-2 select-none font-serif text-4xl text-white/5 sm:text-6xl">
@@ -642,7 +642,7 @@ export default function App() {
                     }`}
                   >
                     {isCurrentDealer && (
-                      <div className="absolute -right-0.5 -top-0.5 z-20 rounded-bl-lg bg-natural-pink px-1.5 py-0.5 text-[8px] font-black text-white shadow-sm sm:rounded-bl-xl sm:px-2 sm:py-1 sm:text-[10px]">
+                      <div className="hidden absolute right-1.5 top-1.5 z-20 rounded-full bg-natural-pink px-2 py-1 text-[10px] font-black leading-none text-white shadow-sm sm:right-2 sm:top-2 sm:px-2.5 sm:text-[11px]">
                         連 {consecutiveWins}
                       </div>
                     )}
