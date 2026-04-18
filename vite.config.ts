@@ -5,10 +5,12 @@ import {defineConfig, loadEnv} from 'vite';
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
+  const manualBase = process.env.VITE_PUBLIC_BASE?.trim();
   const isGitHubPagesBuild = process.env.GITHUB_ACTIONS === 'true';
+  const base = manualBase || (isGitHubPagesBuild ? '/majong/' : '/');
 
   return {
-    base: isGitHubPagesBuild ? '/majong/' : '/',
+    base,
     plugins: [react(), tailwindcss()],
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),

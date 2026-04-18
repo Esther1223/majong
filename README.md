@@ -54,3 +54,7 @@ VITE_SUPABASE_ANON_KEY=...
 npm install
 npm run dev
 ```
+## 更新網站
+```bash
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy-pages.ps1
+```
