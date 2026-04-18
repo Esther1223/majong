@@ -1,0 +1,38 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=ZCOOL+XiaoWei&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "PingFang TC", "Microsoft JhengHei", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "ZCOOL XiaoWei", serif;
+  --font-mono: "Courier New", Courier, monospace;
+  
+  --color-natural-bg: #F9F7F2;
+  --color-natural-green: #5B8C5A;
+  --color-natural-deep-green: #2D5A27;
+  --color-natural-pink: #FFB7B2;
+  --color-natural-blue: #B2CEFE;
+  --color-natural-text: #4A4A4A;
+  --color-natural-border: #EAE2D6;
+}
+
+body {
+  @apply antialiased text-natural-text bg-natural-bg;
+}
+
+@layer components {
+  .input-base {
+    @apply w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none transition focus:border-cyan-300 focus:bg-white;
+  }
+}
+
+/* Custom Mahjong Card Style refined for Natural Tones */
+.mahjong-tile {
+  background: white;
+  border-radius: 1.5rem;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.06);
+  transition: all 0.2s ease;
+}
+
+.mahjong-tile-active {
+  border-color: #FFB7B2;
+}
