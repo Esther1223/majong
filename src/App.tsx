@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Copy,
@@ -86,33 +86,53 @@ function createDefaultState(): RoomState {
 }
 
 function sanitizeState(input?: Partial<RoomState> | null): RoomState {
-  const base = createDefaultState();
+  const fallback = createDefaultState();
   if (!input) {
-    return base;
+    return fallback;
   }
 
-  const settings = input.settings ?? base.settings;
-  const initialPoints = Number.isFinite(settings.initialPoints) ? settings.initialPoints : base.settings.initialPoints;
-  const players = Array.isArray(input.players) ? input.players : base.players;
+  const settings = input.settings ?? fallback.settings;
+  const initialPoints =
+    typeof settings.initialPoints === 'number' && Number.isFinite(settings.initialPoints)
+      ? settings.initialPoints
+      : fallback.settings.initialPoints;
+  const players = Array.isArray(input.players) ? input.players : fallback.players;
 
   return {
     players: [0, 1, 2, 3].map((index) => ({
       id: index,
-      name: players[index]?.name?.trim?.() || base.players[index].name,
-      points: Number.isFinite(players[index]?.points) ? Number(players[index].points) : initialPoints,
+      name: players[index]?.name?.trim?.() || fallback.players[index].name,
+      points:
+        typeof players[index]?.points === 'number' && Number.isFinite(players[index].points)
+          ? players[index].points
+          : initialPoints,
     })),
     settings: {
-      baseValue: Number.isFinite(settings.baseValue) ? Number(settings.baseValue) : base.settings.baseValue,
-      pointValue: Number.isFinite(settings.pointValue) ? Number(settings.pointValue) : base.settings.pointValue,
+      baseValue:
+        typeof settings.baseValue === 'number' && Number.isFinite(settings.baseValue)
+          ? settings.baseValue
+          : fallback.settings.baseValue,
+      pointValue:
+        typeof settings.pointValue === 'number' && Number.isFinite(settings.pointValue)
+          ? settings.pointValue
+          : fallback.settings.pointValue,
       initialPoints,
     },
     rounds: Array.isArray(input.rounds) ? input.rounds : [],
     currentDealerIndex:
-      Number.isInteger(input.currentDealerIndex) && Number(input.currentDealerIndex) >= 0 && Number(input.currentDealerIndex) <= 3
-        ? Number(input.currentDealerIndex)
+      typeof input.currentDealerIndex === 'number' &&
+      input.currentDealerIndex >= 0 &&
+      input.currentDealerIndex <= 3
+        ? input.currentDealerIndex
         : 0,
-    consecutiveWins: Number.isFinite(input.consecutiveWins) ? Number(input.consecutiveWins) : 0,
-    updatedAt: Number.isFinite(input.updatedAt) ? Number(input.updatedAt) : Date.now(),
+    consecutiveWins:
+      typeof input.consecutiveWins === 'number' && Number.isFinite(input.consecutiveWins)
+        ? input.consecutiveWins
+        : 0,
+    updatedAt:
+      typeof input.updatedAt === 'number' && Number.isFinite(input.updatedAt)
+        ? input.updatedAt
+        : Date.now(),
   };
 }
 
@@ -120,13 +140,17 @@ function formatPoints(value: number) {
   return new Intl.NumberFormat('zh-TW').format(value);
 }
 
+function calculateDealerExtra(consecutiveWins: number) {
+  return 1 + 2 * consecutiveWins;
+}
+
 export default function App() {
   const [gameState, setGameState] = useState<RoomState>(createDefaultState);
   const [roomCode, setRoomCode] = useState(() => localStorage.getItem(LOCAL_ROOM_KEY) ?? '');
   const [roomInput, setRoomInput] = useState('');
+  const [isRoomOpen, setIsRoomOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAddRoundOpen, setIsAddRoundOpen] = useState(false);
-  const [isRoomOpen, setIsRoomOpen] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [isLoadingRoom, setIsLoadingRoom] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -139,8 +163,57 @@ export default function App() {
   const currentDealerIndex = gameState.currentDealerIndex;
   const consecutiveWins = gameState.consecutiveWins;
 
-  const totalScores = useMemo(() => players.map((p) => p.points), [players]);
-  void totalScores;
+  const fetchRoomState = async (code: string) => {
+    const supabase = createClient();
+    if (!supabase) {
+      return null;
+    }
+
+    const { data, error } = await supabase
+      .from(ROOM_TABLE as never)
+      .select('room_code, state, updated_at')
+      .eq('room_code', code)
+      .maybeSingle();
+
+    if (error) {
+      throw error;
+    }
+
+    return (data as RoomRow | null) ?? null;
+  };
+
+  useEffect(() => {
+    if (!roomCode || !isSupabaseConfigured()) {
+      setIsConnected(false);
+      return;
+    }
+
+    let cancelled = false;
+    const hydrate = async () => {
+      try {
+        const room = await fetchRoomState(roomCode);
+        if (!room || cancelled) {
+          return;
+        }
+
+        const next = sanitizeState(room.state);
+        setGameState((current) => (next.updatedAt > current.updatedAt ? next : current));
+        setIsConnected(true);
+        setStatusMessage('已連回房間');
+      } catch (error) {
+        if (!cancelled) {
+          setErrorMessage(error instanceof Error ? error.message : '重新連線失敗');
+          setIsConnected(false);
+        }
+      }
+    };
+
+    void hydrate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [roomCode]);
 
   useEffect(() => {
     if (!roomCode || !isSupabaseConfigured()) {
@@ -181,6 +254,31 @@ export default function App() {
     };
   }, [roomCode]);
 
+  useEffect(() => {
+    if (!roomCode || !isSupabaseConfigured()) {
+      return;
+    }
+
+    const timer = window.setInterval(async () => {
+      try {
+        const room = await fetchRoomState(roomCode);
+        if (!room) {
+          return;
+        }
+
+        const next = sanitizeState(room.state);
+        setGameState((current) => (next.updatedAt > current.updatedAt ? next : current));
+        setIsConnected(true);
+      } catch {
+        setIsConnected(false);
+      }
+    }, 1200);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [roomCode]);
+
   const saveRoomState = async (nextState: RoomState, successText: string) => {
     if (!roomCode) {
       setErrorMessage('請先建立或加入房間');
@@ -213,7 +311,9 @@ export default function App() {
       return false;
     }
 
+    localStorage.setItem(LOCAL_ROOM_KEY, roomCode);
     setGameState(payload.state);
+    setIsConnected(true);
     setStatusMessage(successText);
     return true;
   };
@@ -234,55 +334,48 @@ export default function App() {
     setIsLoadingRoom(true);
     setErrorMessage('');
 
-    const { data, error } = await supabase
-      .from(ROOM_TABLE as never)
-      .select('room_code, state, updated_at')
-      .eq('room_code', code)
-      .maybeSingle();
+    try {
+      const room = await fetchRoomState(code);
 
-    const roomData = (data as RoomRow | null) ?? null;
+      if (!room && mode === 'join') {
+        setErrorMessage('找不到這個房間');
+        setIsLoadingRoom(false);
+        return;
+      }
 
-    if (error) {
-      setIsLoadingRoom(false);
-      setErrorMessage(error.message);
-      return;
-    }
-
-    if (!roomData && mode === 'join') {
-      setIsLoadingRoom(false);
-      setErrorMessage('找不到這個房間');
-      return;
-    }
-
-    const nextState = roomData?.state ? sanitizeState(roomData.state) : createDefaultState();
-    const payloadState = roomData?.state ? nextState : { ...nextState, updatedAt: Date.now() };
-
-    if (!roomData && mode === 'create') {
-      const ok = await (async () => {
-        const { error: insertError } = await supabase.from(ROOM_TABLE as never).upsert(
+      if (!room && mode === 'create') {
+        const freshState = createDefaultState();
+        const { error } = await supabase.from(ROOM_TABLE as never).upsert(
           {
             room_code: code,
-            state: payloadState,
+            state: freshState,
             updated_at: new Date().toISOString(),
           } as never,
           { onConflict: 'room_code' },
         );
-        return !insertError;
-      })();
 
-      if (!ok) {
-        setIsLoadingRoom(false);
-        setErrorMessage('建立房間失敗');
-        return;
+        if (error) {
+          setErrorMessage(error.message);
+          setIsLoadingRoom(false);
+          return;
+        }
+
+        setGameState(freshState);
+      } else if (room?.state) {
+        setGameState(sanitizeState(room.state));
       }
-    }
 
-    localStorage.setItem(LOCAL_ROOM_KEY, code);
-    setRoomCode(code);
-    setGameState(payloadState);
-    setStatusMessage(mode === 'create' ? '房間已建立' : '已加入房間');
-    setIsRoomOpen(false);
-    setIsLoadingRoom(false);
+      localStorage.setItem(LOCAL_ROOM_KEY, code);
+      setRoomCode(code);
+      setRoomInput(code);
+      setIsConnected(true);
+      setStatusMessage(mode === 'create' ? '房間已建立' : '已加入房間');
+      setIsRoomOpen(false);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : '房間連線失敗');
+    } finally {
+      setIsLoadingRoom(false);
+    }
   };
 
   const resetGame = async () => {
@@ -291,7 +384,10 @@ export default function App() {
     }
 
     const nextState: RoomState = {
-      players: players.map((p) => ({ ...p, points: settings.initialPoints })),
+      players: players.map((player) => ({
+        ...player,
+        points: settings.initialPoints,
+      })),
       settings,
       rounds: [],
       currentDealerIndex: 0,
@@ -304,9 +400,9 @@ export default function App() {
 
   const updateSettings = async (newSettings: GameSettings, newPlayers: Player[]) => {
     const nextState: RoomState = {
-      players: newPlayers.map((p, index) => ({
+      players: newPlayers.map((player, index) => ({
         id: index,
-        name: p.name || `玩家${index + 1}`,
+        name: player.name || `玩家${index + 1}`,
         points: newSettings.initialPoints,
       })),
       settings: newSettings,
@@ -329,32 +425,28 @@ export default function App() {
     pts: number,
     mult: number,
   ) => {
-    const settlements: { playerId: number; delta: number }[] = [
-      { playerId: 0, delta: 0 },
-      { playerId: 1, delta: 0 },
-      { playerId: 2, delta: 0 },
-      { playerId: 3, delta: 0 },
-    ];
-
+    const settlements = [0, 1, 2, 3].map((playerId) => ({ playerId, delta: 0 }));
     let nextDealerIndex = currentDealerIndex;
     let nextConsecutiveWins = consecutiveWins;
-    const dealerExtraPts = 1 + 2 * consecutiveWins;
+    const dealerExtraPts = calculateDealerExtra(consecutiveWins);
 
     if (type === 'draw') {
       nextConsecutiveWins += 1;
     } else if (winnerId !== null) {
       if (type === 'self-draw') {
         let totalWin = 0;
-        players.forEach((p) => {
-          if (p.id === winnerId) return;
+        players.forEach((player) => {
+          if (player.id === winnerId) {
+            return;
+          }
 
           let roundPts = pts;
-          if (winnerId === currentDealerIndex || p.id === currentDealerIndex) {
+          if (winnerId === currentDealerIndex || player.id === currentDealerIndex) {
             roundPts += dealerExtraPts;
           }
 
           const amount = (settings.baseValue + roundPts * settings.pointValue) * mult;
-          settlements[p.id].delta -= amount;
+          settlements[player.id].delta -= amount;
           totalWin += amount;
         });
         settlements[winnerId].delta += totalWin;
@@ -384,7 +476,7 @@ export default function App() {
       }
     }
 
-    const newRound: RoundRecord = {
+    const nextRound: RoundRecord = {
       id: crypto.randomUUID(),
       dealerIndex: currentDealerIndex,
       consecutiveWins,
@@ -398,12 +490,12 @@ export default function App() {
     };
 
     const nextState: RoomState = {
-      players: players.map((p) => ({
-        ...p,
-        points: p.points + settlements[p.id].delta,
+      players: players.map((player) => ({
+        ...player,
+        points: player.points + settlements[player.id].delta,
       })),
       settings,
-      rounds: [newRound, ...rounds],
+      rounds: [nextRound, ...rounds],
       currentDealerIndex: nextDealerIndex,
       consecutiveWins: nextConsecutiveWins,
       updatedAt: Date.now(),
@@ -447,9 +539,9 @@ export default function App() {
           </button>
           <button
             onClick={resetGame}
-            className="rounded-full p-2 transition-colors active:scale-95 hover:bg-natural-bg"
-            title="重置遊戲"
             disabled={!roomCode || isSaving}
+            className="rounded-full p-2 transition-colors active:scale-95 hover:bg-natural-bg disabled:opacity-50"
+            title="重置遊戲"
           >
             <RotateCcw className="h-5 w-5 text-red-400" />
           </button>
@@ -515,7 +607,7 @@ export default function App() {
               </div>
               <div className="mt-2 sm:mt-4">
                 <div className="inline-block rounded-full bg-natural-pink px-2 py-1 text-[10px] font-bold text-natural-text shadow-sm sm:px-4 sm:py-1.5 sm:text-xs">
-                  加 {1 + 2 * consecutiveWins} 台
+                  加 {calculateDealerExtra(consecutiveWins)} 台
                 </div>
               </div>
               <div className="pointer-events-none absolute left-2 top-2 select-none font-serif text-4xl text-white/5 sm:text-6xl">
@@ -634,9 +726,9 @@ export default function App() {
                   </div>
 
                   <div className="grid grid-cols-4 gap-1.5">
-                    {round.settlements.map((s, idx) => {
-                      const isWinner = round.winnerId === s.playerId;
-                      const isLoser = round.loserId === s.playerId;
+                    {round.settlements.map((settlement, idx) => {
+                      const isWinner = round.winnerId === settlement.playerId;
+                      const isLoser = round.loserId === settlement.playerId;
 
                       return (
                         <div
@@ -654,18 +746,18 @@ export default function App() {
                               isWinner ? 'text-white/80' : 'text-natural-text/60'
                             }`}
                           >
-                            {players[s.playerId].name}
+                            {players[settlement.playerId].name}
                           </div>
                           <div
                             className={`font-mono text-[10px] font-black ${
                               isWinner
                                 ? 'text-white'
-                                : s.delta < 0
+                                : settlement.delta < 0
                                   ? 'text-natural-text'
                                   : 'text-natural-text/40'
                             }`}
                           >
-                            {s.delta > 0 ? `+${s.delta}` : s.delta < 0 ? s.delta : '0'}
+                            {settlement.delta > 0 ? `+${settlement.delta}` : settlement.delta < 0 ? settlement.delta : '0'}
                           </div>
                         </div>
                       );
@@ -680,10 +772,10 @@ export default function App() {
 
       <button
         onClick={() => setIsAddRoundOpen(true)}
-        className="group fixed bottom-10 right-10 z-40 flex h-20 w-20 items-center justify-center rounded-full border-8 border-white bg-natural-green text-white shadow-2xl transition-transform hover:scale-110 active:scale-90 disabled:cursor-not-allowed disabled:opacity-50"
         disabled={!roomCode || isSaving}
+        className="group fixed bottom-10 right-10 z-40 flex h-20 w-20 items-center justify-center rounded-full border-8 border-white bg-natural-green text-white shadow-2xl transition-transform hover:scale-110 active:scale-90 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <Plus className="h-10 w-10 transition-transform group-hover:rotate-90" />
+        {isSaving ? <LoaderCircle className="h-8 w-8 animate-spin" /> : <Plus className="h-10 w-10 transition-transform group-hover:rotate-90" />}
       </button>
 
       <AnimatePresence>
@@ -692,8 +784,8 @@ export default function App() {
             roomInput={roomInput}
             setRoomInput={setRoomInput}
             onClose={() => setIsRoomOpen(false)}
-            onCreate={() => joinOrCreateRoom('create')}
-            onJoin={() => joinOrCreateRoom('join')}
+            onCreate={() => void joinOrCreateRoom('create')}
+            onJoin={() => void joinOrCreateRoom('join')}
             isLoading={isLoadingRoom}
           />
         )}
@@ -859,18 +951,18 @@ function SettingsModal({ settings, players, onClose, onSave, disabled }: any) {
           <div className="space-y-4">
             <h3 className="text-xs font-black uppercase tracking-widest text-natural-text/40">玩家名稱</h3>
             <div className="space-y-2">
-              {localPlayers.map((p: any, i: number) => (
-                <div key={p.id} className="flex items-center gap-3">
+              {localPlayers.map((player: Player, i: number) => (
+                <div key={player.id} className="flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-natural-bg font-black text-natural-text/40">
                     {POSITIONS[i]}
                   </div>
                   <input
                     type="text"
-                    value={p.name}
+                    value={player.name}
                     onChange={(e) => {
-                      const newPlayers = [...localPlayers];
-                      newPlayers[i].name = e.target.value;
-                      setLocalPlayers(newPlayers);
+                      const nextPlayers = [...localPlayers];
+                      nextPlayers[i].name = e.target.value;
+                      setLocalPlayers(nextPlayers);
                     }}
                     className="flex-1 rounded-2xl border-none bg-natural-bg px-4 py-3 font-bold outline-none focus:ring-2 focus:ring-natural-green"
                   />
@@ -938,15 +1030,15 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
 
         <div className="space-y-6">
           <div className="flex rounded-2xl bg-natural-bg p-1">
-            {(['discard', 'self-draw', 'draw'] as WinningType[]).map((t) => (
+            {(['discard', 'self-draw', 'draw'] as WinningType[]).map((value) => (
               <button
-                key={t}
-                onClick={() => setType(t)}
+                key={value}
+                onClick={() => setType(value)}
                 className={`flex-1 rounded-xl py-3 text-sm font-bold transition-all ${
-                  type === t ? 'bg-white text-natural-green shadow-sm' : 'text-natural-text/40'
+                  type === value ? 'bg-white text-natural-green shadow-sm' : 'text-natural-text/40'
                 }`}
               >
-                {t === 'discard' ? '放槍' : t === 'self-draw' ? '自摸' : '流局'}
+                {value === 'discard' ? '放槍' : value === 'self-draw' ? '自摸' : '流局'}
               </button>
             ))}
           </div>
@@ -956,17 +1048,17 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
               <div className="space-y-3">
                 <h3 className="text-xs font-black uppercase tracking-widest text-natural-text/40">誰胡了？</h3>
                 <div className="grid grid-cols-2 gap-2">
-                  {players.map((p: any) => (
+                  {players.map((player: Player) => (
                     <button
-                      key={p.id}
-                      onClick={() => setWinnerId(p.id)}
+                      key={player.id}
+                      onClick={() => setWinnerId(player.id)}
                       className={`rounded-2xl border-2 py-3 text-sm font-bold transition-all ${
-                        winnerId === p.id
+                        winnerId === player.id
                           ? 'border-natural-green bg-natural-green text-white shadow-lg'
                           : 'border-natural-border bg-white text-natural-text hover:border-natural-green'
                       }`}
                     >
-                      {p.name} {p.id === dealerIndex && '(莊)'}
+                      {player.name} {player.id === dealerIndex && '(莊)'}
                     </button>
                   ))}
                 </div>
@@ -976,18 +1068,18 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
                 <div className="space-y-3">
                   <h3 className="text-xs font-black uppercase tracking-widest text-natural-text/40">誰放槍？</h3>
                   <div className="grid grid-cols-2 gap-2">
-                    {players.map((p: any) => (
+                    {players.map((player: Player) => (
                       <button
-                        key={p.id}
-                        onClick={() => setLoserId(p.id)}
-                        disabled={winnerId === p.id}
+                        key={player.id}
+                        onClick={() => setLoserId(player.id)}
+                        disabled={winnerId === player.id}
                         className={`rounded-2xl border-2 py-3 text-sm font-bold transition-all disabled:opacity-30 ${
-                          loserId === p.id
+                          loserId === player.id
                             ? 'border-natural-pink bg-natural-pink text-white shadow-lg'
                             : 'border-natural-border bg-white text-natural-text hover:border-natural-pink'
                         }`}
                       >
-                        {p.name} {p.id === dealerIndex && '(莊)'}
+                        {player.name} {player.id === dealerIndex && '(莊)'}
                       </button>
                     ))}
                   </div>
@@ -1005,13 +1097,13 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
                     className="w-full rounded-2xl border-none bg-natural-bg px-4 py-3 font-mono font-bold outline-none focus:ring-2 focus:ring-natural-green"
                   />
                   <div className="flex gap-1">
-                    {[1, 3, 5, 8].map((v) => (
+                    {[1, 3, 5, 8].map((value) => (
                       <button
-                        key={v}
-                        onClick={() => setPts(v)}
+                        key={value}
+                        onClick={() => setPts(value)}
                         className="flex-1 rounded-lg bg-natural-bg py-1 text-[10px] font-bold text-natural-text/60 hover:bg-natural-border"
                       >
-                        {v}
+                        {value}
                       </button>
                     ))}
                   </div>
@@ -1032,7 +1124,7 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
                 <AlertCircle className="h-4 w-4 shrink-0 text-natural-blue" />
                 <p className="font-medium text-natural-text">
                   目前莊家：<span className="font-black">{players[dealerIndex].name}</span> (連 {consecutiveWins})。
-                  將額外計算 <span className="font-black text-natural-deep-green">{1 + 2 * consecutiveWins} 台</span>。
+                  將額外計算 <span className="font-black text-natural-deep-green">{calculateDealerExtra(consecutiveWins)} 台</span>。
                 </p>
               </div>
             </>
