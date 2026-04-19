@@ -151,6 +151,7 @@ export default function App() {
   const [isRoomOpen, setIsRoomOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAddRoundOpen, setIsAddRoundOpen] = useState(false);
+  const [editingRound, setEditingRound] = useState<RoundRecord | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isLoadingRoom, setIsLoadingRoom] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -162,6 +163,161 @@ export default function App() {
   const rounds = gameState.rounds;
   const currentDealerIndex = gameState.currentDealerIndex;
   const consecutiveWins = gameState.consecutiveWins;
+
+  const rebuildStateFromRounds = (roundList: RoundRecord[]) => {
+    let nextPlayers = players.map((player) => ({
+      id: player.id,
+      name: player.name,
+      points: settings.initialPoints,
+    }));
+    let nextDealerIndex = 0;
+    let nextConsecutiveWins = 0;
+
+    const chronologicalRounds = [...roundList].reverse();
+    const rebuiltChronologicalRounds = chronologicalRounds.map((round) => {
+      const settlements = [0, 1, 2, 3].map((playerId) => ({ playerId, delta: 0 }));
+      const dealerExtraPts = calculateDealerExtra(nextConsecutiveWins);
+
+      if (round.type === 'draw') {
+        nextConsecutiveWins += 1;
+      } else if (round.winnerId !== null) {
+        if (round.type === 'self-draw') {
+          let totalWin = 0;
+          nextPlayers.forEach((player) => {
+            if (player.id === round.winnerId) {
+              return;
+            }
+
+            let roundPts = round.basePoints;
+            if (round.winnerId === nextDealerIndex || player.id === nextDealerIndex) {
+              roundPts += dealerExtraPts;
+            }
+
+            const amount = (settings.baseValue + roundPts * settings.pointValue) * round.multiplier;
+            settlements[player.id].delta -= amount;
+            totalWin += amount;
+          });
+
+          settlements[round.winnerId].delta += totalWin;
+
+          if (round.winnerId === nextDealerIndex) {
+            nextConsecutiveWins += 1;
+          } else {
+            nextDealerIndex = (nextDealerIndex + 1) % 4;
+            nextConsecutiveWins = 0;
+          }
+        } else if (round.type === 'discard' && round.loserId !== null) {
+          let roundPts = round.basePoints;
+          if (round.winnerId === nextDealerIndex || round.loserId === nextDealerIndex) {
+            roundPts += dealerExtraPts;
+          }
+
+          const amount = (settings.baseValue + roundPts * settings.pointValue) * round.multiplier;
+          settlements[round.loserId].delta -= amount;
+          settlements[round.winnerId].delta += amount;
+
+          if (round.winnerId === nextDealerIndex) {
+            nextConsecutiveWins += 1;
+          } else {
+            nextDealerIndex = (nextDealerIndex + 1) % 4;
+            nextConsecutiveWins = 0;
+          }
+        }
+      }
+
+      nextPlayers = nextPlayers.map((player) => ({
+        ...player,
+        points: player.points + settlements[player.id].delta,
+      }));
+
+      return {
+        ...round,
+        dealerIndex: round.type === 'draw' || round.winnerId === null ? round.dealerIndex : round.dealerIndex,
+        consecutiveWins: round.consecutiveWins,
+        settlements,
+      };
+    });
+
+    let replayPlayers = players.map((player) => ({
+      id: player.id,
+      name: player.name,
+      points: settings.initialPoints,
+    }));
+    let replayDealerIndex = 0;
+    let replayConsecutiveWins = 0;
+
+    const correctedChronologicalRounds = chronologicalRounds.map((round) => {
+      const settlements = [0, 1, 2, 3].map((playerId) => ({ playerId, delta: 0 }));
+      const dealerIndexBeforeRound = replayDealerIndex;
+      const consecutiveWinsBeforeRound = replayConsecutiveWins;
+      const dealerExtraPts = calculateDealerExtra(replayConsecutiveWins);
+
+      if (round.type === 'draw') {
+        replayConsecutiveWins += 1;
+      } else if (round.winnerId !== null) {
+        if (round.type === 'self-draw') {
+          let totalWin = 0;
+          replayPlayers.forEach((player) => {
+            if (player.id === round.winnerId) {
+              return;
+            }
+
+            let roundPts = round.basePoints;
+            if (round.winnerId === replayDealerIndex || player.id === replayDealerIndex) {
+              roundPts += dealerExtraPts;
+            }
+
+            const amount = (settings.baseValue + roundPts * settings.pointValue) * round.multiplier;
+            settlements[player.id].delta -= amount;
+            totalWin += amount;
+          });
+          settlements[round.winnerId].delta += totalWin;
+
+          if (round.winnerId === replayDealerIndex) {
+            replayConsecutiveWins += 1;
+          } else {
+            replayDealerIndex = (replayDealerIndex + 1) % 4;
+            replayConsecutiveWins = 0;
+          }
+        } else if (round.type === 'discard' && round.loserId !== null) {
+          let roundPts = round.basePoints;
+          if (round.winnerId === replayDealerIndex || round.loserId === replayDealerIndex) {
+            roundPts += dealerExtraPts;
+          }
+
+          const amount = (settings.baseValue + roundPts * settings.pointValue) * round.multiplier;
+          settlements[round.loserId].delta -= amount;
+          settlements[round.winnerId].delta += amount;
+
+          if (round.winnerId === replayDealerIndex) {
+            replayConsecutiveWins += 1;
+          } else {
+            replayDealerIndex = (replayDealerIndex + 1) % 4;
+            replayConsecutiveWins = 0;
+          }
+        }
+      }
+
+      replayPlayers = replayPlayers.map((player) => ({
+        ...player,
+        points: player.points + settlements[player.id].delta,
+      }));
+
+      return {
+        ...round,
+        dealerIndex: dealerIndexBeforeRound,
+        consecutiveWins: consecutiveWinsBeforeRound,
+        settlements,
+      };
+    });
+
+    return {
+      players: replayPlayers,
+      rounds: correctedChronologicalRounds.reverse(),
+      currentDealerIndex: replayDealerIndex,
+      consecutiveWins: replayConsecutiveWins,
+    };
+  };
 
   const fetchRoomState = async (code: string) => {
     const supabase = createClient();
@@ -507,6 +663,43 @@ export default function App() {
     }
   };
 
+  const editRound = async (
+    roundId: string,
+    winnerId: number | null,
+    loserId: number | null,
+    type: WinningType,
+    pts: number,
+    mult: number,
+  ) => {
+    const nextRounds = rounds.map((round) =>
+      round.id === roundId
+        ? {
+            ...round,
+            winnerId,
+            loserId,
+            type,
+            basePoints: pts,
+            multiplier: mult,
+          }
+        : round,
+    );
+
+    const rebuilt = rebuildStateFromRounds(nextRounds);
+    const nextState: RoomState = {
+      players: rebuilt.players,
+      settings,
+      rounds: rebuilt.rounds,
+      currentDealerIndex: rebuilt.currentDealerIndex,
+      consecutiveWins: rebuilt.consecutiveWins,
+      updatedAt: Date.now(),
+    };
+
+    const ok = await saveRoomState(nextState, '已更新戰績');
+    if (ok) {
+      setEditingRound(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-natural-bg text-natural-text font-sans selection:bg-natural-blue/30">
       <header className="fixed top-0 left-0 right-0 z-40 flex h-16 items-center justify-between border-b border-natural-border bg-white/80 px-4 shadow-sm backdrop-blur-md">
@@ -719,9 +912,25 @@ export default function App() {
                       </span>
                     </div>
                     {round.type !== 'draw' && (
-                      <div className="text-xs font-black text-natural-deep-green">
-                        {round.basePoints}台 × {round.multiplier}
+                      <div className="text-right">
+                        <div className="text-xs font-black text-natural-deep-green">
+                          {round.basePoints}台 × {round.multiplier}
+                        </div>
+                        <button
+                          onClick={() => setEditingRound(round)}
+                          className="mt-2 rounded-full bg-natural-bg px-3 py-1 text-[10px] font-black text-natural-text transition hover:bg-natural-border"
+                        >
+                          編輯
+                        </button>
                       </div>
+                    )}
+                    {round.type === 'draw' && (
+                      <button
+                        onClick={() => setEditingRound(round)}
+                        className="rounded-full bg-natural-bg px-3 py-1 text-[10px] font-black text-natural-text transition hover:bg-natural-border"
+                      >
+                        編輯
+                      </button>
                     )}
                   </div>
 
@@ -806,6 +1015,21 @@ export default function App() {
             onClose={() => setIsAddRoundOpen(false)}
             onSave={addRound}
             disabled={!roomCode || isSaving}
+          />
+        )}
+        {editingRound && (
+          <AddRoundModal
+            players={players}
+            dealerIndex={editingRound.dealerIndex}
+            consecutiveWins={editingRound.consecutiveWins}
+            onClose={() => setEditingRound(null)}
+            onSave={(winnerId: number | null, loserId: number | null, type: WinningType, pts: number, mult: number) =>
+              editRound(editingRound.id, winnerId, loserId, type, pts, mult)
+            }
+            disabled={!roomCode || isSaving}
+            initialRound={editingRound}
+            submitLabel="儲存修改"
+            title="編輯戰績"
           />
         )}
       </AnimatePresence>
@@ -984,12 +1208,22 @@ function SettingsModal({ settings, players, onClose, onSave, disabled }: any) {
   );
 }
 
-function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave, disabled }: any) {
-  const [type, setType] = useState<WinningType>('discard');
-  const [winnerId, setWinnerId] = useState<number | null>(null);
-  const [loserId, setLoserId] = useState<number | null>(null);
-  const [pts, setPts] = useState(1);
-  const [mult, setMult] = useState(1);
+function AddRoundModal({
+  players,
+  dealerIndex,
+  consecutiveWins,
+  onClose,
+  onSave,
+  disabled,
+  initialRound,
+  submitLabel = '完成紀錄',
+  title = '新增局數',
+}: any) {
+  const [type, setType] = useState<WinningType>(initialRound?.type ?? 'discard');
+  const [winnerId, setWinnerId] = useState<number | null>(initialRound?.winnerId ?? null);
+  const [loserId, setLoserId] = useState<number | null>(initialRound?.loserId ?? null);
+  const [pts, setPts] = useState(initialRound?.basePoints ?? 1);
+  const [mult, setMult] = useState(initialRound?.multiplier ?? 1);
 
   const handleSubmit = () => {
     if (type !== 'draw' && winnerId === null) {
@@ -1022,7 +1256,7 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-8 flex items-center justify-between">
-          <h2 className="text-2xl font-black text-natural-deep-green">新增局數</h2>
+          <h2 className="text-2xl font-black text-natural-deep-green">{title}</h2>
           <button onClick={onClose} className="rounded-full p-2 transition-colors hover:bg-natural-bg">
             <X className="h-6 w-6" />
           </button>
@@ -1144,7 +1378,7 @@ function AddRoundModal({ players, dealerIndex, consecutiveWins, onClose, onSave,
             disabled={disabled}
             className="w-full rounded-3xl bg-natural-green py-4 text-lg font-black text-white shadow-xl transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
           >
-            完成紀錄
+            {submitLabel}
           </button>
         </div>
       </motion.div>
